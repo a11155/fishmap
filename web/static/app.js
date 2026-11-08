@@ -59,7 +59,7 @@ async function showWaterbody(id, ranking = 'recency', remember = true) {
         <div class="name">${escape(s.common || s.scientific)} ${s.tpwd_listed ? '<span class="tag">TPWD</span>' : ''}</div>
         <div class="sci">${escape(s.scientific)}</div>
         <div class="stats">${s.n_records ? `${s.n_records} records, ${lastSeen(s.last_date)}` : 'listed by TPWD only'}
-          ${s.sources.length ? ' &middot; ' + s.sources.map(([name, n]) => `${escape(name)} (${n})`).join(', ') : ''}</div>
+          ${s.sources.length ? ' &middot; ' + s.sources.slice(0, 2).map(([name, n]) => `${escape(name)} (${n})`).join(', ') : ''}</div>
       </div>
     </li>`).join('');
 
