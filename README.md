@@ -1,3 +1,70 @@
 # FishMap
 
-Interactive map of fish species in Central Texas lakes and rivers. CSCE 670 project.
+An interactive map of the lakes and rivers of Central Texas. Click a water body to see which fish have been
+reported there, or search for a fish to see where it lives.
+
+CSCE 670 course project — Andrii Kryvenko, Yuting Shen.
+
+## Layout
+
+```
+pipeline/   data ingestion and the IR parts
+  gbif.py      fish occurrence records from GBIF
+  osm.py       lakes and rivers from OpenStreetMap
+  tpwd.py      "predominant fish species" lists from Texas Parks & Wildlife
+  species.py   common names and photos from iNaturalist
+  geo.py       point-in-polygon + distance matching of records to water bodies
+  search.py    tokenizer, inverted index, BM25, Levenshtein typo correction
+  build.py     matches everything and writes data/fishmap.db
+  evaluate.py  count vs recency ranking against TPWD lists, search accuracy
+web/        API server and the map
+  server.py    FastAPI app over the SQLite database
+  static/      Leaflet map, search box and info panels
+```
+
+## Running
+
+```
+pip install -r requirements.txt
+
+python -m pipeline.gbif
+python -m pipeline.osm
+python -m pipeline.tpwd
+python -m pipeline.species
+python -m pipeline.build
+python -m pipeline.evaluate
+
+python -m web.server        # http://localhost:8001
+```
+
+All downloads are cached in `data/cache/`, so re-running a step is fast.
+
+## How it works
+
+- **Matching**: each GBIF record goes to the smallest lake polygon that contains it (ray casting). If it is
+  not inside a lake, it goes to the closest lake shore within 100 m or river within 300 m. Segments are kept in a
+  1 km grid so we only check the ones nearby.
+- **Index**: records are grouped into postings (species, water body) with the number of records, the latest
+  date and a recency score.
+- **Ranking**: every record counts `0.5 ^ (age / 10 years)`, so recent records weigh more. The baseline just
+  counts records. You can switch between the two in the UI.
+- **Search**: BM25 over fish names (common + scientific + family) and water body names. Unknown words are
+  replaced by the closest word in the vocabulary (1 edit for short words, 2 for long ones).
+
+## Results
+
+Ranking vs TPWD "predominant species" lists (20 lakes):
+
+| method  | P@5   | P@10  | MAP   |
+|---------|-------|-------|-------|
+| count   | 0.500 | 0.385 | 0.373 |
+| recency | 0.390 | 0.385 | 0.335 |
+
+Search (15 test queries, 6 with typos): S@1 0.667 with plain BM25, 0.933 with typo correction.
+
+## Limitations
+
+- Only lakes and rivers with at least one fish record are shown.
+- Long rivers are drawn past the edge of the region (only records inside the region are matched).
+- TPWD group names ("sunfish") are matched by suffix, so some groups are incomplete.
+- Records republished by TPWD itself are not separated, which makes the TPWD comparison a bit optimistic.
