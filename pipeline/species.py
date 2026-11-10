@@ -2,6 +2,9 @@ from .fetch import get_json, load, save
 
 INAT = "https://api.inaturalist.org/v1/taxa"
 
+# iNaturalist split largemouth bass and now calls M. salmoides "Florida Bass"; GBIF and TPWD don't
+COMMON_NAME_FIXES = {"Micropterus salmoides": "Largemouth Bass"}
+
 
 def lookup(scientific_name):
     results = get_json(INAT, {"q": scientific_name, "rank": "species", "per_page": 5})["results"]
@@ -23,6 +26,7 @@ def main():
         species.setdefault(record["species_key"], {"scientific": record["species"], "family": record["family"]})
     for i, info in enumerate(species.values()):
         info.update(lookup(info["scientific"]))
+        info["common"] = COMMON_NAME_FIXES.get(info["scientific"], info.get("common"))
         if i % 25 == 0:
             print(f"  {i}/{len(species)} {info['scientific']}")
     save("species.json", species)
