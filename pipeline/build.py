@@ -28,8 +28,8 @@ def recency_weight(record_date, today):
     return 0.5 ** (max(age, 0) / HALF_LIFE_YEARS)
 
 
-def simplify(line, min_step=0.0003):
-    # drop points closer than ~30 m to the previous kept one; keeps the map light
+def simplify(line, min_step=0.0005):
+    # drop points closer than ~50 m to the previous kept one; keeps the map light
     kept = [line[0]]
     for p in line[1:-1]:
         if abs(p[0] - kept[-1][0]) + abs(p[1] - kept[-1][1]) > min_step:

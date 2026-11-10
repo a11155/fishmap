@@ -20,10 +20,15 @@ def get(url, params=None, method="GET", delay=1.0):
     global last_request
     for attempt in range(5):
         time.sleep(max(0, last_request + delay - time.time()))
-        if method == "POST":
-            response = requests.post(url, data=params, headers=HEADERS, timeout=400)
-        else:
-            response = requests.get(url, params=params, headers=HEADERS, timeout=60)
+        try:
+            if method == "POST":
+                response = requests.post(url, data=params, headers=HEADERS, timeout=400)
+            else:
+                response = requests.get(url, params=params, headers=HEADERS, timeout=60)
+        except requests.ConnectionError as error:
+            print(f"  {error.__class__.__name__}, retrying...")
+            time.sleep(15 * (attempt + 1))
+            continue
         last_request = time.time()
         if response.status_code not in (429, 500, 502, 503, 504):
             break
