@@ -1,4 +1,4 @@
-const map = L.map('map').setView([30.45, -97.1], 8);
+const map = L.map('map', { preferCanvas: true }).setView([30.45, -97.1], 8);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 18,
   attribution: '&copy; OpenStreetMap contributors',

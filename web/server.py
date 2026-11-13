@@ -3,6 +3,7 @@ import sqlite3
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
@@ -12,6 +13,7 @@ from pipeline.search import SearchIndex
 db = sqlite3.connect(DB_PATH, check_same_thread=False)
 db.row_factory = sqlite3.Row
 app = FastAPI()
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 species_rows = db.execute("SELECT key, common, scientific, family, n_records FROM species").fetchall()
 species_index = SearchIndex({r["key"]: f"{r['common'] or ''} {r['scientific']} {r['family']}" for r in species_rows},

@@ -1,4 +1,5 @@
 import json
+import math
 import re
 import sqlite3
 from collections import Counter, defaultdict
@@ -28,13 +29,32 @@ def recency_weight(record_date, today):
     return 0.5 ** (max(age, 0) / HALF_LIFE_YEARS)
 
 
-def simplify(line, min_step=0.0005):
-    # drop points closer than ~50 m to the previous kept one; keeps the map light
-    kept = [line[0]]
-    for p in line[1:-1]:
-        if abs(p[0] - kept[-1][0]) + abs(p[1] - kept[-1][1]) > min_step:
-            kept.append(p)
-    kept.append(line[-1])
+def distance_to_chord(p, a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    if dx == 0 and dy == 0:
+        return math.hypot(p[0] - a[0], p[1] - a[1])
+    t = max(0, min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+
+
+def simplify(line, tolerance=0.0001):
+    """Douglas-Peucker: keep the point farthest from the chord if it is more than ~10 m off, then split there."""
+    keep = [False] * len(line)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(line) - 1)]
+    while stack:
+        first, last = stack.pop()
+        farthest, farthest_distance = None, tolerance
+        for i in range(first + 1, last):
+            d = distance_to_chord(line[i], line[first], line[last])
+            if d > farthest_distance:
+                farthest, farthest_distance = i, d
+        if farthest is not None:
+            keep[farthest] = True
+            stack += [(first, farthest), (farthest, last)]
+    kept = [p for p, k in zip(line, keep) if k]
+    if len(kept) < 4:
+        kept = line
     return [[round(x, 5), round(y, 5)] for x, y in kept]
 
 
