@@ -1,13 +1,33 @@
 const map = L.map('map', { preferCanvas: true }).setView([30.45, -97.1], 8);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 18,
-  attribution: '&copy; OpenStreetMap contributors',
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/';
+L.tileLayer(ESRI + 'World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+  maxZoom: 16,
+  attribution: 'Tiles &copy; Esri &middot; Water bodies &copy; OpenStreetMap contributors',
 }).addTo(map);
+
+// place names go above the water bodies so lakes don't hide town names
+map.createPane('labels');
+map.getPane('labels').style.zIndex = 450;
+map.getPane('labels').style.pointerEvents = 'none';
+L.tileLayer(ESRI + 'World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16, pane: 'labels' }).addTo(map);
+
+const legend = L.control({ position: 'bottomright' });
+legend.onAdd = () => {
+  const div = L.DomUtil.create('div', 'legend');
+  div.innerHTML = `
+    <div><span class="swatch lake"></span>Lake</div>
+    <div><span class="swatch river"></span>River or stream</div>
+    <div><span class="swatch faint"></span>Fewer than 5 records</div>
+    <div><span class="swatch selected"></span>Selected</div>`;
+  return div;
+};
+legend.addTo(map);
 
 const panel = document.getElementById('panel');
 const searchBox = document.getElementById('search');
 const layers = {};
 let selected = new Map();
+let waterLayer = null;
 let currentWaterbody = null;
 const history = [];
 
@@ -27,6 +47,22 @@ function styleFor(id) {
   }
   if (selected.size) return { ...style, opacity: style.opacity * 0.35, fillOpacity: (style.fillOpacity || 0) * 0.35 };
   return style;
+}
+
+// small streams only show up once you zoom in, otherwise the map is a blue mesh
+function minZoom(props) {
+  if (props.kind === 'lake' || props.n_records >= 20) return 0;
+  return props.n_records >= 5 ? 9 : 10;
+}
+
+function updateVisibility() {
+  if (!waterLayer) return;
+  const zoom = map.getZoom();
+  Object.entries(layers).forEach(([id, layer]) => {
+    const visible = selected.has(id) || zoom >= minZoom(layer.feature.properties);
+    if (visible && !waterLayer.hasLayer(layer)) waterLayer.addLayer(layer);
+    if (!visible && waterLayer.hasLayer(layer)) waterLayer.removeLayer(layer);
+  });
 }
 
 function restyle() {
@@ -53,6 +89,7 @@ function show(html, remember = true) {
 
 function highlight(strengths) {
   selected = new Map(Object.entries(strengths).filter(([id]) => layers[id]));
+  updateVisibility();
   restyle();
   selected.forEach((_, id) => layers[id].bringToFront());
 }
@@ -185,8 +222,10 @@ panel.addEventListener('change', (e) => {
   if (e.target.id === 'ranking') showWaterbody(currentWaterbody, e.target.value, false);
 });
 
+map.on('zoomend', updateVisibility);
+
 api('map').then((data) => {
-  L.geoJSON(data, {
+  waterLayer = L.geoJSON(data, {
     style: (feature) => baseStyle(feature.properties),
     onEachFeature: (feature, layer) => {
       layers[feature.id] = layer;
@@ -195,4 +234,5 @@ api('map').then((data) => {
       layer.on('click', () => showWaterbody(feature.id));
     },
   }).addTo(map);
+  updateVisibility();
 });

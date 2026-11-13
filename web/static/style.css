@@ -68,6 +68,28 @@ li.fish img, .no-photo {
 
 .back { background: none; border: none; color: #1b5e8c; cursor: pointer; padding: 8px 0; font-size: 14px; }
 
+.legend {
+  background: rgba(255, 255, 255, 0.9);
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.swatch {
+  display: inline-block;
+  width: 18px;
+  height: 12px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-radius: 2px;
+}
+
+.swatch.lake { background: #4a90c2; border: 1px solid #1b5e8c; }
+.swatch.river { height: 3px; background: #3d8fd1; }
+.swatch.faint { background: rgba(74, 144, 194, 0.3); border: 1px solid rgba(27, 94, 140, 0.5); }
+.swatch.selected { background: #f5a623; border: 1px solid #e07b00; }
+
 @media (max-width: 700px) {
   body { flex-direction: column-reverse; }
   aside { width: 100%; height: 55vh; border-right: none; }
