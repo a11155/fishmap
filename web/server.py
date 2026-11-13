@@ -26,8 +26,8 @@ species_by_key = {r["key"]: dict(r) for r in species_rows}
 waterbodies_by_id = {r["id"]: dict(r) for r in waterbody_rows}
 
 features = [{"type": "Feature", "id": r["id"], "geometry": json.loads(r["geometry"]),
-             "properties": {"name": r["name"], "kind": r["kind"], "n_species": r["n_species"]}}
-            for r in db.execute("SELECT id, name, kind, geometry, n_species FROM waterbodies")]
+             "properties": {"name": r["name"], "kind": r["kind"], "n_species": r["n_species"], "n_records": r["n_records"]}}
+            for r in db.execute("SELECT id, name, kind, geometry, n_species, n_records FROM waterbodies")]
 map_layer = json.dumps({"type": "FeatureCollection", "features": features})
 
 

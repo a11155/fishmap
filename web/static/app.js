@@ -7,13 +7,31 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 const panel = document.getElementById('panel');
 const searchBox = document.getElementById('search');
 const layers = {};
-let highlighted = [];
+let selected = new Map();
 let currentWaterbody = null;
 const history = [];
 
-const baseStyle = (feature) => feature.properties.kind === 'lake'
-  ? { color: '#1b5e8c', weight: 1, fillColor: '#4a90c2', fillOpacity: 0.5 }
-  : { color: '#3d8fd1', weight: 2, opacity: 0.8 };
+function baseStyle(props) {
+  const faint = props.n_records < 5;
+  return props.kind === 'lake'
+    ? { color: '#1b5e8c', weight: 1, opacity: faint ? 0.5 : 1, fillColor: '#4a90c2', fillOpacity: faint ? 0.2 : 0.5 }
+    : { color: '#3d8fd1', weight: 2, opacity: faint ? 0.4 : 0.85 };
+}
+
+// selected maps id -> strength in 0..1 (1 for a clicked lake, scaled by records on a species page)
+function styleFor(id) {
+  const style = baseStyle(layers[id].feature.properties);
+  if (selected.has(id)) {
+    const strength = selected.get(id);
+    return { color: '#e07b00', weight: 2 + 2 * strength, opacity: 1, fillColor: '#f5a623', fillOpacity: 0.3 + 0.5 * strength };
+  }
+  if (selected.size) return { ...style, opacity: style.opacity * 0.35, fillOpacity: (style.fillOpacity || 0) * 0.35 };
+  return style;
+}
+
+function restyle() {
+  Object.keys(layers).forEach((id) => layers[id].setStyle(styleFor(id)));
+}
 
 function escape(text) {
   const div = document.createElement('div');
@@ -33,10 +51,17 @@ function show(html, remember = true) {
   panel.scrollTop = 0;
 }
 
-function highlight(ids) {
-  highlighted.forEach((id) => layers[id]?.setStyle(baseStyle(layers[id].feature)));
-  highlighted = ids.filter((id) => layers[id]);
-  highlighted.forEach((id) => layers[id].setStyle({ color: '#e07b00', fillColor: '#f5a623', weight: 3 }));
+function highlight(strengths) {
+  selected = new Map(Object.entries(strengths).filter(([id]) => layers[id]));
+  restyle();
+  selected.forEach((_, id) => layers[id].bringToFront());
+}
+
+function frame(bounds) {
+  const sw = map.latLngToContainerPoint(bounds.getSouthWest());
+  const ne = map.latLngToContainerPoint(bounds.getNorthEast());
+  const tiny = Math.abs(ne.x - sw.x) < 40 && Math.abs(sw.y - ne.y) < 40;
+  if (tiny || !map.getBounds().intersects(bounds)) map.fitBounds(bounds, { maxZoom: 13, padding: [30, 30] });
 }
 
 function lastSeen(date) {
@@ -49,8 +74,8 @@ function photo(url, cls = '') {
 
 async function showWaterbody(id, ranking = 'recency', remember = true) {
   const wb = await api(`waterbodies/${encodeURIComponent(id)}?ranking=${ranking}`);
-  highlight([id]);
-  map.fitBounds(layers[id].getBounds(), { maxZoom: 13 });
+  highlight({ [id]: 1 });
+  frame(layers[id].getBounds());
 
   const fish = wb.species.map((s) => `
     <li class="fish" data-species="${s.key}">
@@ -79,7 +104,8 @@ async function showWaterbody(id, ranking = 'recency', remember = true) {
 
 async function showSpecies(key) {
   const s = await api(`species/${key}`);
-  highlight(s.waterbodies.map((w) => w.id));
+  const most = Math.max(1, ...s.waterbodies.map((w) => w.n_records));
+  highlight(Object.fromEntries(s.waterbodies.map((w) => [w.id, Math.log1p(w.n_records) / Math.log1p(most)])));
 
   const places = s.waterbodies.map((w) => `
     <li class="place" data-waterbody="${escape(w.id)}">
@@ -142,16 +168,30 @@ panel.addEventListener('click', (e) => {
   else if (place) showWaterbody(place.dataset.waterbody);
 });
 
+panel.addEventListener('mouseover', (e) => {
+  const row = e.target.closest('[data-waterbody]');
+  const layer = row && layers[row.dataset.waterbody];
+  if (layer) layer.setStyle({ color: '#b8460b', weight: 6, opacity: 1 }).bringToFront();
+});
+
+panel.addEventListener('mouseout', (e) => {
+  const row = e.target.closest('[data-waterbody]');
+  if (row && layers[row.dataset.waterbody] && !row.contains(e.relatedTarget)) {
+    layers[row.dataset.waterbody].setStyle(styleFor(row.dataset.waterbody));
+  }
+});
+
 panel.addEventListener('change', (e) => {
   if (e.target.id === 'ranking') showWaterbody(currentWaterbody, e.target.value, false);
 });
 
 api('map').then((data) => {
   L.geoJSON(data, {
-    style: baseStyle,
+    style: (feature) => baseStyle(feature.properties),
     onEachFeature: (feature, layer) => {
       layers[feature.id] = layer;
-      layer.bindTooltip(`${feature.properties.name} (${feature.properties.n_species} species)`);
+      const { name, n_species, n_records } = feature.properties;
+      layer.bindTooltip(`${escape(name)}<br>${n_species} species &middot; ${n_records} records`);
       layer.on('click', () => showWaterbody(feature.id));
     },
   }).addTo(map);
