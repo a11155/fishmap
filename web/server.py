@@ -8,12 +8,13 @@ from fastapi.staticfiles import StaticFiles
 
 from pipeline.config import DB_PATH
 from pipeline.search import SearchIndex
+from pipeline.similarity import build_similarity_indexes
 
 db = sqlite3.connect(DB_PATH, check_same_thread=False)
 db.row_factory = sqlite3.Row
 app = FastAPI()
 
-species_rows = db.execute("SELECT key, common, scientific, family, n_records FROM species").fetchall()
+species_rows = db.execute("SELECT key, common, scientific, family, photo, n_records FROM species").fetchall()
 species_index = SearchIndex({r["key"]: f"{r['common'] or ''} {r['scientific']} {r['family']}" for r in species_rows},
                             {r["key"]: r["n_records"] for r in species_rows})
 waterbody_rows = db.execute("SELECT id, name, kind, n_species, n_records FROM waterbodies").fetchall()
@@ -22,11 +23,22 @@ waterbody_index = SearchIndex({r["id"]: r["name"] for r in waterbody_rows},
 
 species_by_key = {r["key"]: dict(r) for r in species_rows}
 waterbodies_by_id = {r["id"]: dict(r) for r in waterbody_rows}
+fish_similarity, river_similarity = build_similarity_indexes(db)
 
 features = [{"type": "Feature", "id": r["id"], "geometry": json.loads(r["geometry"]),
              "properties": {"name": r["name"], "kind": r["kind"], "n_species": r["n_species"]}}
             for r in db.execute("SELECT id, name, kind, geometry, n_species FROM waterbodies")]
 map_layer = json.dumps({"type": "FeatureCollection", "features": features})
+
+
+def similar_species(key):
+    return [{**species_by_key[other], "similarity": round(score, 6), "shared_waterbodies": shared}
+            for other, score, shared in fish_similarity.similar(key)]
+
+
+def similar_rivers(wb_id):
+    return [{**waterbodies_by_id[other], "similarity": round(score, 6), "shared_species": shared}
+            for other, score, shared in river_similarity.similar(wb_id)]
 
 
 @app.get("/api/map")
@@ -38,11 +50,20 @@ def get_map():
 def search(q: str):
     species_terms, species_hits = species_index.search(q, limit=8)
     waterbody_terms, waterbody_hits = waterbody_index.search(q, limit=8)
+    fish_seed = species_by_key[species_hits[0][0]] if species_hits else None
+    # A lake can rank above a river in BM25. Seed river recommendations from the
+    # highest ranked river, rather than treating that lake as a river.
+    river_seed = next((waterbodies_by_id[wb_id] for wb_id, _ in waterbody_hits
+                       if waterbodies_by_id[wb_id]["kind"] == "river"), None)
     return {
         "species_query": " ".join(species_terms),
         "waterbody_query": " ".join(waterbody_terms),
         "species": [species_by_key[key] for key, _ in species_hits],
         "waterbodies": [waterbodies_by_id[wb_id] for wb_id, _ in waterbody_hits],
+        "recommendations": {
+            "fish": {"seed": fish_seed, "items": similar_species(fish_seed["key"])} if fish_seed else None,
+            "rivers": {"seed": river_seed, "items": similar_rivers(river_seed["id"])} if river_seed else None,
+        },
     }
 
 
@@ -57,7 +78,8 @@ def waterbody(wb_id: str, ranking: str = "recency"):
         SELECT s.key, s.common, s.scientific, s.photo, p.n_records, p.last_date, p.recency, p.sources, p.tpwd_listed
         FROM postings p JOIN species s ON s.key = p.species_key
         WHERE p.waterbody_id = ? ORDER BY p.n_records = 0, {order}""", (wb_id,)).fetchall()
-    return {**dict(row), "species": [{**dict(f), "sources": json.loads(f["sources"])} for f in fish]}
+    return {**dict(row), "species": [{**dict(f), "sources": json.loads(f["sources"])} for f in fish],
+            "similar_rivers": similar_rivers(wb_id)}
 
 
 @app.get("/api/species/{key}")
@@ -69,7 +91,7 @@ def species(key: int):
         SELECT w.id, w.name, w.kind, p.n_records, p.last_date, p.tpwd_listed
         FROM postings p JOIN waterbodies w ON w.id = p.waterbody_id
         WHERE p.species_key = ? ORDER BY p.recency DESC""", (key,)).fetchall()
-    return {**dict(row), "waterbodies": [dict(p) for p in places]}
+    return {**dict(row), "waterbodies": [dict(p) for p in places], "similar_species": similar_species(key)}
 
 
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True))
