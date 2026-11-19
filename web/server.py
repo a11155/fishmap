@@ -1,12 +1,16 @@
 import json
+import re
 import sqlite3
+from functools import lru_cache
 from pathlib import Path
 
+import requests
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
-from pipeline.config import DB_PATH
+from pipeline.config import BBOX, DB_PATH
+from pipeline.geo import distance_to_segment_m
 from pipeline.search import SearchIndex
 from pipeline.similarity import build_similarity_indexes
 
@@ -60,10 +64,8 @@ def search(q: str):
         "waterbody_query": " ".join(waterbody_terms),
         "species": [species_by_key[key] for key, _ in species_hits],
         "waterbodies": [waterbodies_by_id[wb_id] for wb_id, _ in waterbody_hits],
-        "recommendations": {
-            "fish": {"seed": fish_seed, "items": similar_species(fish_seed["key"])} if fish_seed else None,
-            "rivers": {"seed": river_seed, "items": similar_rivers(river_seed["id"])} if river_seed else None,
-        },
+        "similar_species": similar_species(species_hits[0][0]) if species_hits else [],
+        "similar_rivers": similar_rivers(waterbody_hits[0][0]) if waterbody_hits else [],
     }
 
 
@@ -80,6 +82,44 @@ def waterbody(wb_id: str, ranking: str = "recency"):
         WHERE p.waterbody_id = ? ORDER BY p.n_records = 0, {order}""", (wb_id,)).fetchall()
     return {**dict(row), "species": [{**dict(f), "sources": json.loads(f["sources"])} for f in fish],
             "similar_rivers": similar_rivers(wb_id)}
+
+
+@lru_cache(maxsize=256)
+def zip_location(zip_code):
+    try:
+        response = requests.get(f"https://api.zippopotam.us/us/{zip_code}", timeout=5)
+        if response.status_code == 404:
+            raise HTTPException(404, "ZIP code not found.")
+        response.raise_for_status()
+        place = response.json()["places"][0]
+        lon, lat = float(place["longitude"]), float(place["latitude"])
+        if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+            raise ValueError("Invalid coordinates")
+    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
+        raise HTTPException(503, "ZIP lookup is unavailable. Please try again.")
+    return lon, lat
+
+
+@app.get("/api/nearby")
+def nearby(zip_code: str):
+    zip_code = zip_code.strip()
+    if not re.fullmatch(r"[0-9]{5}", zip_code):
+        raise HTTPException(400, "Enter a five-digit US ZIP code.")
+    lon, lat = zip_location(zip_code)
+    west, south, east, north = BBOX
+    if not (west <= lon <= east and south <= lat <= north):
+        raise HTTPException(400, "This ZIP code is outside our Central Texas coverage.")
+
+    rivers = []
+    for feature in features:
+        if feature["properties"]["kind"] != "river":
+            continue
+        distance = min(distance_to_segment_m(lon, lat, a, b)
+                       for line in feature["geometry"]["coordinates"] for a, b in zip(line, line[1:]))
+        rivers.append((distance, feature["id"]))
+    return {"zip_code": zip_code, "lat": lat, "lon": lon,
+            "waterbodies": [{**waterbody(wb_id), "distance_km": round(distance / 1000, 2)}
+                            for distance, wb_id in sorted(rivers)[:5]]}
 
 
 @app.get("/api/species/{key}")

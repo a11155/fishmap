@@ -5,11 +5,10 @@ from collections import Counter, defaultdict
 
 
 class SimilarityIndex:
-    """Sparse cosine similarity of binary presence vectors weighted by IDF.
+    """Sparse cosine similarity of binary, IDF-weighted feature vectors.
 
-    Repeated observations do not increase presence. Features shared by many items
-    carry less weight, so a heavily surveyed location or ubiquitous species does
-    not dominate. Only candidates with at least one shared feature are scored.
+    Presence avoids treating heavily surveyed places as inherently more similar.
+    IDF reduces the influence of features shared by almost every item.
     """
 
     def __init__(self, items):
@@ -38,6 +37,16 @@ class SimilarityIndex:
                 if other != item:
                     scores[other] += weight * other_weight
                     shared[other] += 1
+        # Stable IDs resolve ties, independent of SQLite or set iteration order.
+        ranked = sorted(scores, key=lambda other: (-scores[other], -shared[other], other))
+        return [(other, min(scores[other], 1.0), shared[other]) for other in ranked[:limit]]
+
+
+def build_similarity_indexes(db):
+    """Fish use all water bodies as features; rivers use species as features.
+
+    TPWD-only listings count as presence even when no GBIF records were matched.
+    Joining metadata excludes any dangling postings from the recommendations.
         ranked = sorted(scores, key=lambda other: (-scores[other], -shared[other], other))
         return [(other, min(1.0, scores[other]), shared[other]) for other in ranked[:limit]]
 

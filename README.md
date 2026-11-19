@@ -2,6 +2,8 @@
 
 An interactive map of the lakes and rivers of Central Texas. Click a water body to see which fish have been
 reported there, or search for a fish to see where it lives.
+Enter a five-digit ZIP code (e.g. `78701`) in the same search box to find the five closest rivers
+with fish data, approximate distances, and their fish lists.
 Search results and fish/river detail panels also suggest similar fish and rivers
 based on their recorded occurrence profiles.
 
@@ -53,6 +55,9 @@ All downloads are cached in `data/cache/`, so re-running a step is fast.
   counts records. You can switch between the two in the UI.
 - **Search**: BM25 over fish names (common + scientific + family) and water body names. Unknown words are
   replaced by the closest word in the vocabulary (1 edit for short words, 2 for long ones).
+- **ZIP search**: [Zippopotam.us](https://api.zippopotam.us/) supplies the ZIP location (internet required,
+  no API key). Rivers are ordered by approximate straight-line distance to their nearest segment, not
+  driving distance. Only ZIP locations within the Central Texas region are supported.
 - **Similar fish**: each fish is represented by the lakes and rivers where it has been recorded.
   Fish with overlapping water body profiles are recommended, including species with completely different names.
 - **Similar rivers**: each river is represented by its recorded fish species. Only other rivers are candidates;

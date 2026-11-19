@@ -23,7 +23,10 @@ function escape(text) {
 
 async function api(path) {
   const response = await fetch('/api/' + path);
-  if (!response.ok) throw new Error(response.statusText);
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.detail || response.statusText);
+  }
   return response.json();
 }
 
@@ -139,7 +142,7 @@ function correctionNote(typed, used) {
   return used && used !== typed.toLowerCase().trim() ? `<p class="muted">Showing results for "${escape(used)}"</p>` : '';
 }
 
-async function runSearch(query) {
+async function searchNames(query) {
   const results = await api('search?q=' + encodeURIComponent(query));
   if (searchBox.value.trim() !== query) return; // a newer search is on its way
 
@@ -162,6 +165,39 @@ async function runSearch(query) {
     <h2>Lakes and rivers</h2>${places ? `<ul>${places}</ul>` : '<p class="muted">No places found.</p>'}
     ${recommendations.rivers ? riverRecommendations(recommendations.rivers.seed, recommendations.rivers.items) : ''}`, false);
   currentWaterbody = null;
+}
+
+async function searchZip(query) {
+  history.length = 0;
+  show('<p class="muted">Looking up nearby rivers...</p>', false);
+  const results = await api('nearby?zip_code=' + encodeURIComponent(query));
+  if (searchBox.value.trim() !== query) return;
+
+  const places = results.waterbodies.map((w) => `
+    <li class="place" data-waterbody="${escape(w.id)}">
+      <div><div class="name">${escape(w.name)}</div>
+      <div class="stats">${w.distance_km.toFixed(1)} km away &middot; ${w.n_species} species</div>
+      <div>${w.species.slice(0, 5).map((s) => escape(s.common || s.scientific)).join(', ')}</div></div>
+    </li>`).join('');
+  show(`<h2>Rivers near ${escape(results.zip_code)}</h2>
+    <p class="muted">Approximate straight-line distances from the ZIP location to each river.
+      Click a river for its full fish list.</p>
+    ${places ? `<ul>${places}</ul>` : '<p class="muted">No rivers with fish data found.</p>'}`, false);
+  highlight(results.waterbodies.map((w) => w.id));
+  const bounds = L.latLngBounds([[results.lat, results.lon]]);
+  results.waterbodies.forEach((w) => { if (layers[w.id]) bounds.extend(layers[w.id].getBounds()); });
+  map.fitBounds(bounds, { maxZoom: 13 });
+}
+
+async function runSearch(query) {
+  try {
+    if (/^[0-9]{5}$/.test(query)) await searchZip(query);
+    else await searchNames(query);
+  } catch (error) {
+    if (searchBox.value.trim() !== query) return;
+    history.length = 0;
+    show(`<p role="alert">${escape(error.message)}</p>`, false);
+  }
 }
 
 let timer;
