@@ -54,6 +54,11 @@ def get_map():
 def search(q: str):
     species_terms, species_hits = species_index.search(q, limit=8)
     waterbody_terms, waterbody_hits = waterbody_index.search(q, limit=8)
+    fish_seed = species_by_key[species_hits[0][0]] if species_hits else None
+    # A lake can rank above a river in BM25. Seed river recommendations from the
+    # highest ranked river, rather than treating that lake as a river.
+    river_seed = next((waterbodies_by_id[wb_id] for wb_id, _ in waterbody_hits
+                       if waterbodies_by_id[wb_id]["kind"] == "river"), None)
     return {
         "species_query": " ".join(species_terms),
         "waterbody_query": " ".join(waterbody_terms),

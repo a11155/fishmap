@@ -31,7 +31,7 @@ async function api(path) {
 }
 
 function show(html, remember = true) {
-  if (remember && panel.innerHTML) history.push(panel.innerHTML);
+  if (remember && panel.innerHTML) history.push({ html: panel.innerHTML, waterbody: currentWaterbody });
   panel.innerHTML = (history.length ? '<button class="back">&larr; Back</button>' : '') + html;
   panel.scrollTop = 0;
 }
@@ -50,10 +50,44 @@ function photo(url, cls = '') {
   return url ? `<img class="${cls}" src="${escape(url)}" alt="">` : '<div class="no-photo"></div>';
 }
 
+function fishRecommendations(seed, items) {
+  const fish = items.map((s) => `
+    <li><button type="button" class="recommendation" data-species="${s.key}">
+      ${photo(s.photo)}
+      <span>
+        <span class="name">${escape(s.common || s.scientific)}</span>
+        <span class="sci">${escape(s.scientific)}</span>
+        <span class="stats">${Math.round(s.similarity * 100)}% similarity &middot;
+          ${s.shared_waterbodies} shared water ${s.shared_waterbodies === 1 ? 'body' : 'bodies'}</span>
+      </span>
+    </button></li>`).join('');
+  return `<section class="recommendations" aria-label="Similar fish">
+    <h2>Similar fish</h2>
+    <p class="muted">Based on shared lakes and rivers with ${escape(seed.common || seed.scientific)}.</p>
+    ${fish ? `<ul>${fish}</ul>` : '<p class="muted">No other fish share recorded water bodies yet.</p>'}
+  </section>`;
+}
+
+function riverRecommendations(seed, items) {
+  const rivers = items.map((w) => `
+    <li><button type="button" class="recommendation" data-waterbody="${escape(w.id)}">
+      <span>
+        <span class="name">${escape(w.name)}</span>
+        <span class="stats">${Math.round(w.similarity * 100)}% similarity &middot;
+          ${w.shared_species} shared fish species</span>
+      </span>
+    </button></li>`).join('');
+  return `<section class="recommendations" aria-label="Similar rivers">
+    <h2>Similar rivers</h2>
+    <p class="muted">Based on fish species shared with ${escape(seed.name)}.</p>
+    ${rivers ? `<ul>${rivers}</ul>` : '<p class="muted">No other rivers share recorded fish species yet.</p>'}
+  </section>`;
+}
+
 async function showWaterbody(id, ranking = 'recency', remember = true) {
   const wb = await api(`waterbodies/${encodeURIComponent(id)}?ranking=${ranking}`);
   highlight([id]);
-  map.fitBounds(layers[id].getBounds(), { maxZoom: 13 });
+  if (layers[id]) map.fitBounds(layers[id].getBounds(), { maxZoom: 13 });
 
   const fish = wb.species.map((s) => `
     <li class="fish" data-species="${s.key}">
@@ -76,7 +110,8 @@ async function showWaterbody(id, ranking = 'recency', remember = true) {
         <option value="count" ${ranking === 'count' ? 'selected' : ''}>number of records</option>
       </select>
     </label>
-    <ul>${fish}</ul>`, remember);
+    <ul>${fish}</ul>
+    ${wb.kind === 'river' ? riverRecommendations(wb, wb.similar_rivers) : ''}`, remember);
   currentWaterbody = id;
 }
 
@@ -98,7 +133,9 @@ async function showSpecies(key) {
     <p class="sci">${escape(s.scientific)} &middot; ${escape(s.family)}</p>
     <p>${s.n_records} records in ${s.waterbodies.length} lakes and rivers.
       ${s.url ? `<a href="${escape(s.url)}" target="_blank">iNaturalist</a>` : ''}</p>
-    <ul>${places}</ul>`);
+    <ul>${places}</ul>
+    ${fishRecommendations(s, s.similar_species)}`);
+  currentWaterbody = null;
 }
 
 function correctionNote(typed, used) {
@@ -121,9 +158,13 @@ async function searchNames(query) {
     </li>`).join('');
 
   history.length = 0;
+  const recommendations = results.recommendations;
   show(`
     <h2>Fish</h2>${species ? correctionNote(query, results.species_query) + `<ul>${species}</ul>` : '<p class="muted">No fish found.</p>'}
-    <h2>Lakes and rivers</h2>${places ? `<ul>${places}</ul>` : '<p class="muted">No places found.</p>'}`, false);
+    ${recommendations.fish ? fishRecommendations(recommendations.fish.seed, recommendations.fish.items) : ''}
+    <h2>Lakes and rivers</h2>${places ? `<ul>${places}</ul>` : '<p class="muted">No places found.</p>'}
+    ${recommendations.rivers ? riverRecommendations(recommendations.rivers.seed, recommendations.rivers.items) : ''}`, false);
+  currentWaterbody = null;
 }
 
 async function searchZip(query) {
@@ -168,7 +209,9 @@ searchBox.addEventListener('input', () => {
 
 panel.addEventListener('click', (e) => {
   if (e.target.closest('.back')) {
-    panel.innerHTML = history.pop();
+    const previous = history.pop();
+    panel.innerHTML = previous.html;
+    currentWaterbody = previous.waterbody;
     if (!history.length) panel.querySelector('.back')?.remove();
     return;
   }

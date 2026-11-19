@@ -1,4 +1,5 @@
-"""Item similarity from recorded species presence, without user preference data."""
+"""Fish and river recommendations from the existing species/waterbody postings."""
+
 import math
 from collections import Counter, defaultdict
 
@@ -12,20 +13,22 @@ class SimilarityIndex:
 
     def __init__(self, items):
         features = {item: set(values) for item, values in items.items()}
-        frequencies = Counter(feature for values in features.values() for feature in values)
+        frequency = Counter(feature for values in features.values() for feature in values)
         idf = {feature: 1 + math.log((1 + len(features)) / (1 + count))
-               for feature, count in frequencies.items()}
+               for feature, count in frequency.items()}
         self.vectors = {}
         self.postings = defaultdict(dict)
         for item, values in features.items():
-            norm = math.sqrt(sum(idf[feature] ** 2 for feature in values))
-            vector = {feature: idf[feature] / norm for feature in values} if norm else {}
+            # Sort features so floating point sums and rankings are reproducible.
+            weights = {feature: idf[feature] for feature in sorted(values)}
+            norm = math.sqrt(sum(weight * weight for weight in weights.values()))
+            vector = {feature: weight / norm for feature, weight in weights.items()} if norm else {}
             self.vectors[item] = vector
             for feature, weight in vector.items():
                 self.postings[feature][item] = weight
 
     def similar(self, item, limit=5):
-        """Return (other item, score in [0, 1], shared features), excluding self."""
+        """Return (item ID, cosine score, shared feature count), excluding self."""
         if limit <= 0:
             return []
         scores, shared = defaultdict(float), Counter()
@@ -44,6 +47,16 @@ def build_similarity_indexes(db):
 
     TPWD-only listings count as presence even when no GBIF records were matched.
     Joining metadata excludes any dangling postings from the recommendations.
+        ranked = sorted(scores, key=lambda other: (-scores[other], -shared[other], other))
+        return [(other, min(1.0, scores[other]), shared[other]) for other in ranked[:limit]]
+
+
+def build_similarity_indexes(db):
+    """Fish features are all water bodies; river features are recorded species.
+
+    TPWD-only listings also establish presence. Metadata joins discard dangling
+    postings, and the river index includes only water bodies marked as rivers.
+    No schema changes or new data downloads are needed.
     """
     fish = {key: set() for key, in db.execute("SELECT key FROM species")}
     rivers = {wb_id: set() for wb_id, in db.execute("SELECT id FROM waterbodies WHERE kind = 'river'")}
