@@ -40,7 +40,7 @@ class SearchIndex:
         return math.log(1 + (len(self.lengths) - df + 0.5) / (df + 0.5))
 
     def correct(self, term):
-        if term in self.postings or len(term) < 4:
+        if not self.postings or term in self.postings or len(term) < 4:
             return term
         max_edits = 1 if len(term) < 7 else 2
         best = min(self.postings, key=lambda t: (levenshtein(term, t), -len(self.postings[t])))

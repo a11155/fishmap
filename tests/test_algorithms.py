@@ -38,6 +38,10 @@ def test_bm25_and_typos():
     assert index.search("blugill")[1][0][0] == 3
 
 
+def test_bm25_empty_index():
+    assert SearchIndex({}).search("bluegill") == (["bluegill"], [])
+
+
 def test_recency_weight_halves():
     today = date(2026, 7, 1)
     assert recency_weight("2026-07-01", today) == 1
