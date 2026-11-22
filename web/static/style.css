@@ -110,6 +110,13 @@ li.fish img, .no-photo {
 .swatch.river { height: 3px; background: #3d8fd1; }
 .swatch.faint { background: rgba(74, 144, 194, 0.3); border: 1px solid rgba(27, 94, 140, 0.5); }
 .swatch.selected { background: #f5a623; border: 1px solid #e07b00; }
+.swatch.dot { width: 9px; height: 9px; margin: 0 15px 0 4px; border-radius: 50%; background: #4a90c2; border: 1px solid #1b5e8c; }
+.swatch.outline { height: 0; border-top: 2px dashed #1b3a57; border-radius: 0; }
+
+.legend summary { cursor: pointer; font-weight: 600; }
+
+.nearby ul { margin: 6px 0 0; padding-left: 18px; }
+.nearby li { margin: 2px 0; }
 
 @media (max-width: 700px) {
   body { flex-direction: column-reverse; }

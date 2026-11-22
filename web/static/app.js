@@ -1,24 +1,64 @@
 const map = L.map('map', { preferCanvas: true }).setView([30.45, -97.1], 8);
-const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/';
-L.tileLayer(ESRI + 'World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
-  maxZoom: 16,
-  attribution: 'Tiles &copy; Esri &middot; Water bodies &copy; OpenStreetMap contributors',
-}).addTo(map);
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+const WATER_CREDIT = 'Water bodies &copy; OpenStreetMap contributors';
 
 // place names go above the water bodies so lakes don't hide town names
 map.createPane('labels');
 map.getPane('labels').style.zIndex = 450;
 map.getPane('labels').style.pointerEvents = 'none';
-L.tileLayer(ESRI + 'World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16, pane: 'labels' }).addTo(map);
+
+const baseLayers = {
+  'Light gray': L.layerGroup([
+    L.tileLayer(ESRI + 'Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 16, attribution: `Tiles &copy; Esri &middot; ${WATER_CREDIT}`,
+    }),
+    L.tileLayer(ESRI + 'Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', { maxZoom: 16, pane: 'labels' }),
+  ]),
+  Streets: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; OpenStreetMap contributors',
+  }),
+  Satellite: L.tileLayer(ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 18, attribution: `Imagery &copy; Esri &middot; ${WATER_CREDIT}`,
+  }),
+};
+
+function savedBaseLayer() {
+  try {
+    const name = localStorage.getItem('fishmap.baseLayer');
+    return name in baseLayers ? name : 'Light gray';
+  } catch {
+    return 'Light gray';
+  }
+}
+
+let baseLayerName = savedBaseLayer();
+baseLayers[baseLayerName].addTo(map);
+L.control.layers(baseLayers, null, { position: 'topright' }).addTo(map);
+
+let regionOutline = null;
+let regionBounds = null;
+const outlineColor = () => (baseLayerName === 'Satellite' ? '#ffffff' : '#1b3a57');
+
+map.on('baselayerchange', (e) => {
+  baseLayerName = e.name;
+  try { localStorage.setItem('fishmap.baseLayer', e.name); } catch { /* private mode */ }
+  regionOutline?.setStyle({ color: outlineColor() });
+});
 
 const legend = L.control({ position: 'bottomright' });
 legend.onAdd = () => {
   const div = L.DomUtil.create('div', 'legend');
   div.innerHTML = `
-    <div><span class="swatch lake"></span>Lake</div>
-    <div><span class="swatch river"></span>River or stream</div>
-    <div><span class="swatch faint"></span>Fewer than 5 records</div>
-    <div><span class="swatch selected"></span>Selected</div>`;
+    <details ${window.matchMedia('(max-width: 700px)').matches ? '' : 'open'}>
+      <summary>Legend</summary>
+      <div><span class="swatch lake"></span>Lake</div>
+      <div><span class="swatch dot"></span>Small lake (zoomed out)</div>
+      <div><span class="swatch river"></span>River or stream</div>
+      <div><span class="swatch faint"></span>Fewer than 5 records</div>
+      <div><span class="swatch selected"></span>Selected</div>
+      <div><span class="swatch outline"></span>Study region</div>
+    </details>`;
+  L.DomEvent.disableClickPropagation(div);
   return div;
 };
 legend.addTo(map);
@@ -28,6 +68,8 @@ const searchBox = document.getElementById('search');
 const layers = {};
 let selected = new Map();
 let waterLayer = null;
+const dots = {};
+const dotLayer = L.layerGroup().addTo(map);
 let currentWaterbody = null;
 const history = [];
 
@@ -35,7 +77,12 @@ function baseStyle(props) {
   const faint = props.n_records < 5;
   return props.kind === 'lake'
     ? { color: '#1b5e8c', weight: 1, opacity: faint ? 0.5 : 1, fillColor: '#4a90c2', fillOpacity: faint ? 0.2 : 0.5 }
-    : { color: '#3d8fd1', weight: 2, opacity: faint ? 0.4 : 0.85 };
+    : { color: '#3d8fd1', weight: map.getZoom() < 9 ? 1.2 : 2, opacity: faint ? 0.4 : 0.85 };
+}
+
+// lakes under 1 km² are a few pixels wide when zoomed out, so they're drawn as dots until zoom 11
+function isSmallLake(props) {
+  return props.kind === 'lake' && (props.area_km2 || 0) < 1;
 }
 
 // selected maps id -> strength in 0..1 (1 for a clicked lake, scaled by records on a species page)
@@ -55,18 +102,27 @@ function minZoom(props) {
   return props.n_records >= 5 ? 9 : 10;
 }
 
+function toggle(group, layer, visible) {
+  if (visible && !group.hasLayer(layer)) group.addLayer(layer);
+  if (!visible && group.hasLayer(layer)) group.removeLayer(layer);
+}
+
 function updateVisibility() {
   if (!waterLayer) return;
   const zoom = map.getZoom();
   Object.entries(layers).forEach(([id, layer]) => {
-    const visible = selected.has(id) || zoom >= minZoom(layer.feature.properties);
-    if (visible && !waterLayer.hasLayer(layer)) waterLayer.addLayer(layer);
-    if (!visible && waterLayer.hasLayer(layer)) waterLayer.removeLayer(layer);
+    const props = layer.feature.properties;
+    const visible = selected.has(id) || zoom >= minZoom(props);
+    const asDot = Boolean(dots[id]) && !selected.has(id) && zoom < 11;
+    toggle(waterLayer, layer, visible && !asDot);
+    if (dots[id]) toggle(dotLayer, dots[id], visible && asDot);
   });
 }
 
 function restyle() {
   Object.keys(layers).forEach((id) => layers[id].setStyle(styleFor(id)));
+  const dim = selected.size > 0;
+  Object.values(dots).forEach((dot) => dot.setStyle({ opacity: dim ? 0.35 : 1, fillOpacity: dim ? 0.3 : 0.9 }));
 }
 
 function escape(text) {
@@ -301,16 +357,74 @@ panel.addEventListener('change', (e) => {
   if (e.target.id === 'ranking') showWaterbody(currentWaterbody, e.target.value, false);
 });
 
-map.on('zoomend', updateVisibility);
+map.on('zoomend', () => {
+  updateVisibility();
+  restyle();
+});
+
+// a single click on empty map asks the server what water is there; a double click just zooms
+let clickTimer;
+map.on('click', (e) => {
+  clearTimeout(clickTimer);
+  clickTimer = setTimeout(() => locate(e.latlng), 250);
+});
+map.on('dblclick', () => clearTimeout(clickTimer));
+
+async function locate(latlng) {
+  const result = await api(`locate?lat=${latlng.lat.toFixed(5)}&lon=${latlng.lng.toFixed(5)}`);
+  if (result.match) return showWaterbody(result.match.id);
+
+  const content = document.createElement('div');
+  content.className = 'nearby';
+  content.innerHTML = result.nearby.length
+    ? `<b>Nearby lakes and rivers</b><ul>${result.nearby.map((w) => `
+        <li><a href="#" data-waterbody="${escape(w.id)}">${escape(w.name)}</a>
+          ${(w.distance_m / 1000).toFixed(1)} km</li>`).join('')}</ul>`
+    : 'No lake or river with fish records within 2 km.';
+  content.addEventListener('click', (e) => {
+    const link = e.target.closest('[data-waterbody]');
+    if (!link) return;
+    e.preventDefault();
+    map.closePopup();
+    showWaterbody(link.dataset.waterbody);
+  });
+  L.popup().setLatLng(latlng).setContent(content).openOn(map);
+}
+
+// refit the study region when the layout changes, unless the user has moved the map themselves
+let userMoved = false;
+['mousedown', 'wheel', 'touchstart', 'keydown'].forEach((type) => {
+  map.getContainer().addEventListener(type, () => { userMoved = true; }, { passive: true });
+});
+new ResizeObserver(() => {
+  map.invalidateSize();
+  if (!userMoved && regionBounds) map.fitBounds(regionBounds);
+}).observe(map.getContainer());
+
+function tooltip(props) {
+  return `${escape(props.name)}<br>${props.n_species} species &middot; ${props.n_records} records`;
+}
 
 api('map').then((data) => {
+  const [west, south, east, north] = data.bbox;
+  regionBounds = L.latLngBounds([south, west], [north, east]);
+  regionOutline = L.rectangle(regionBounds, {
+    color: outlineColor(), weight: 2, dashArray: '8 6', fill: false, interactive: false,
+  }).addTo(map);
+  if (!userMoved) map.fitBounds(regionBounds);
+
   waterLayer = L.geoJSON(data, {
     style: (feature) => baseStyle(feature.properties),
+    bubblingMouseEvents: false,
     onEachFeature: (feature, layer) => {
       layers[feature.id] = layer;
-      const { name, n_species, n_records } = feature.properties;
-      layer.bindTooltip(`${escape(name)}<br>${n_species} species &middot; ${n_records} records`);
+      layer.bindTooltip(tooltip(feature.properties));
       layer.on('click', () => showWaterbody(feature.id));
+      if (isSmallLake(feature.properties)) {
+        dots[feature.id] = L.circleMarker(layer.getBounds().getCenter(), {
+          radius: 4, color: '#1b5e8c', weight: 1, fillColor: '#4a90c2', fillOpacity: 0.9, bubblingMouseEvents: false,
+        }).bindTooltip(tooltip(feature.properties)).on('click', () => showWaterbody(feature.id));
+      }
     },
   }).addTo(map);
   updateVisibility();

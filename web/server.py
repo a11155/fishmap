@@ -11,7 +11,7 @@ from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
 from pipeline.config import BBOX, DB_PATH
-from pipeline.geo import distance_to_segment_m
+from pipeline.geo import Matcher, bbox, distance_to_segment_m
 from pipeline.search import SearchIndex
 from pipeline.similarity import build_similarity_indexes
 
@@ -32,9 +32,23 @@ waterbodies_by_id = {r["id"]: dict(r) for r in waterbody_rows}
 fish_similarity, river_similarity = build_similarity_indexes(db)
 
 features = [{"type": "Feature", "id": r["id"], "geometry": json.loads(r["geometry"]),
-             "properties": {"name": r["name"], "kind": r["kind"], "n_species": r["n_species"], "n_records": r["n_records"]}}
-            for r in db.execute("SELECT id, name, kind, geometry, n_species, n_records FROM waterbodies")]
-map_layer = json.dumps({"type": "FeatureCollection", "features": features})
+             "properties": {"name": r["name"], "kind": r["kind"], "area_km2": r["area_km2"],
+                            "n_species": r["n_species"], "n_records": r["n_records"]}}
+            for r in db.execute("SELECT id, name, kind, area_km2, geometry, n_species, n_records FROM waterbodies")]
+map_layer = json.dumps({"type": "FeatureCollection", "bbox": BBOX, "features": features})
+
+
+def feature_lines(feature):
+    coordinates = feature["geometry"]["coordinates"]
+    return [polygon[0] for polygon in coordinates] if feature["properties"]["kind"] == "lake" else coordinates
+
+
+# the same matcher the pipeline uses, so a map click follows the same rules as the fish records
+locate_matcher = Matcher([
+    {"id": f["id"], "kind": "lake", "outer": feature_lines(f), "inner": [], "area_km2": f["properties"]["area_km2"] or 0}
+    if f["properties"]["kind"] == "lake" else {"id": f["id"], "kind": "river", "lines": feature_lines(f)}
+    for f in features if feature_lines(f)])
+feature_boxes = [(bbox(feature_lines(f)), f) for f in features if feature_lines(f)]
 
 
 def similar_species(key):
@@ -124,6 +138,24 @@ def nearby(zip_code: str):
     return {"zip_code": zip_code, "lat": lat, "lon": lon,
             "waterbodies": [{**waterbody(wb_id), "distance_km": round(distance / 1000, 2)}
                             for distance, wb_id in sorted(rivers)[:5]]}
+
+
+@app.get("/api/locate")
+def locate(lat: float, lon: float):
+    match, method = locate_matcher.match(lon, lat)
+    if match:
+        return {"match": {**waterbodies_by_id[match["id"]], "method": method}, "nearby": []}
+
+    pad = 0.03  # about 3 km, a bit more than the 2 km search radius
+    nearby = []
+    for (x1, y1, x2, y2), feature in feature_boxes:
+        if x1 - pad <= lon <= x2 + pad and y1 - pad <= lat <= y2 + pad:
+            distance = min(distance_to_segment_m(lon, lat, a, b)
+                           for line in feature_lines(feature) for a, b in zip(line, line[1:]))
+            if distance <= 2000:
+                nearby.append((distance, feature["id"]))
+    return {"match": None,
+            "nearby": [{**waterbodies_by_id[wb_id], "distance_m": round(distance)} for distance, wb_id in sorted(nearby)[:5]]}
 
 
 @app.get("/api/species/{key}")
